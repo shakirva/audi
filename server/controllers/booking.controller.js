@@ -203,6 +203,48 @@ class BookingController {
       next(err);
     }
   }
+
+  /**
+   * POST /api/v1/bookings/:id/adjust-amount
+   */
+  async adjustAmount(req, res, next) {
+    try {
+      const result = await bookingService.adjustAmount(req.params.id, req.body, {
+        tenantId: req.tenantId,
+        environmentId: req.environmentId,
+        userId: req.user?.id,
+        userName: req.user?.name,
+      });
+
+      return sendSuccess(res, {
+        data: result,
+        message: "Booking amount adjusted successfully",
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * POST /api/v1/bookings/:id/refund
+   */
+  async issueRefund(req, res, next) {
+    try {
+      const result = await bookingService.issueRefund(req.params.id, req.body, {
+        tenantId: req.tenantId,
+        environmentId: req.environmentId,
+        userId: req.user?.id,
+        userName: req.user?.name,
+      });
+
+      return sendSuccess(res, {
+        data: result,
+        message: "Refund issued successfully",
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
 }
 
 module.exports = new BookingController();

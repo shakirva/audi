@@ -62,6 +62,20 @@ router.post("/:id/invoice",
   bookingController.generateInvoice
 );
 
+// POST /api/v1/bookings/:id/adjust-amount — adjust total amount (credit/debit note)
+router.post("/:id/adjust-amount",
+  auth, tenantScope, subscriptionGuard,
+  auditLog("Adjust Booking Amount"),
+  bookingController.adjustAmount
+);
+
+// POST /api/v1/bookings/:id/refund — issue refund payout
+router.post("/:id/refund",
+  auth, tenantScope, subscriptionGuard,
+  auditLog("Issue Booking Refund"),
+  bookingController.issueRefund
+);
+
 // DELETE /api/v1/bookings/:id — delete booking
 router.delete("/:id",
   auth, requireRole("Owner", "Manager", "Tester"),

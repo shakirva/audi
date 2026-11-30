@@ -389,6 +389,12 @@ class AccountingEngine {
     }, transaction);
   }
 
+  async onBookingUpdated(booking, { tenantId, environmentId, createdBy, transaction }) {
+    // Graceful handler for booking metadata updates
+    return true;
+  }
+
+
   /**
    * Records a Payment Collection.
    * Debit: Cash/Bank
@@ -983,7 +989,9 @@ class AccountingEngine {
 
     const totalPaid = payments.filter(p => p.status === "Completed").reduce((s, p) => s + p.amount, 0);
     const totalExpenses = expenses.reduce((s, e) => s + e.amount, 0);
-    const outstanding = (booking.totalAmount || 0) - totalPaid;
+    const balanceDiff = (booking.totalAmount || 0) - totalPaid;
+    const outstanding = balanceDiff > 0 ? balanceDiff : 0;
+    const refundDue = balanceDiff < 0 ? Math.abs(balanceDiff) : 0;
     const gstAmount = Number(booking.taxes) || 0;
     const netRevenue = (booking.totalAmount || 0) - gstAmount; // What owner actually earns
     const netProfit = netRevenue - totalExpenses;
@@ -1004,7 +1012,9 @@ class AccountingEngine {
       booking: booking.toJSON(),
       totalPaid,
       totalExpenses,
-      outstanding: outstanding > 0 ? outstanding : 0,
+      outstanding,
+      refundDue,
+      balanceDiff,
       gstAmount,
       netRevenue,
       netProfit,

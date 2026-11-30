@@ -10,7 +10,11 @@ const availabilityService = require("./availability.service");
 const { BadRequestError, NotFoundError, ConflictError } = require("../helpers/errors");
 const paymentService = require("./payment.service");
 const accountingEngine = require("./accountingEngine.service");
-const { sequelize } = require("../models");
+const { sequelize, Booking, Payment, Receipt, ChartOfAccount } = require("../models");
+const paymentRepository = require("../repositories/payment.repository");
+const accountStatementRepo = require("../repositories/accountStatement.repository");
+const cashBookRepo = require("../repositories/cashBook.repository");
+const bankBookRepo = require("../repositories/bankBook.repository");
 
 class BookingService {
   /**
@@ -726,6 +730,500 @@ class BookingService {
       waitlistMatches: waitlistMatches.map(m => m.toJSON ? m.toJSON() : m)
     };
   }
+
+  /**
+   * Adjust total amount of a booking (post-settlement or any stage).
+   * Generates balanced double-entry accounting records:
+   * - If reduced: Debit Revenue (3001), Debit Taxes (2004) [if taxes exist], Credit Customer Outstanding (1005).
+   * - If increased: Debit Customer Outstanding (1005), Credit Revenue (3001), Credit Taxes (2004) [if taxes exist].
+   * Updates AccountStatement for running customer balance.
+   * If invoice was already 'Generated', marks invoiceStatus as 'Revised'.
+   * If handleImmediate is chosen:
+   *   - If reduction: optionally pays refund immediately.
+   *   - If increase: optionally collects payment immediately.
+   */
+  async adjustAmount(bookingIdParam, data, { tenantId, environmentId, userId, userName }) {
+    let booking = await bookingRepository.findByBookingId(bookingIdParam, { tenantId, environmentId });
+    if (!booking && !isNaN(Number(bookingIdParam))) {
+      booking = await bookingRepository.findById(Number(bookingIdParam), { tenantId, environmentId });
+    }
+    if (!booking) {
+      throw new NotFoundError("Booking");
+    }
+
+    const adjustmentAmount = Math.round(Number(data.amount));
+    if (!adjustmentAmount || adjustmentAmount <= 0) {
+      throw new BadRequestError("Adjustment amount must be a positive number");
+    }
+
+    const type = data.type; // 'reduce' | 'increase'
+    if (!["reduce", "increase"].includes(type)) {
+      throw new BadRequestError("Adjustment type must be either 'reduce' or 'increase'");
+    }
+
+    const reason = (data.reason || "").trim();
+    if (!reason) {
+      throw new BadRequestError("Adjustment reason is required");
+    }
+
+    const oldTotal = Number(booking.totalAmount) || 0;
+    const delta = type === "reduce" ? -adjustmentAmount : adjustmentAmount;
+    const newTotal = oldTotal + delta;
+
+    if (newTotal < 0) {
+      throw new BadRequestError(`Adjusted total amount (₹${newTotal}) cannot be negative`);
+    }
+
+    // Auto-heal missing customerId if needed
+    if (!booking.customerId) {
+      try {
+        const { customer } = await customerService.findOrCreateCustomer({
+          name: booking.customerName || "Customer",
+          phone: booking.phone || ""
+        }, { tenantId, environmentId, createdBy: userId });
+        booking.customerId = customer.id;
+        await booking.save({ hooks: false });
+      } catch (err) {
+        console.error("Auto-heal customer failed:", err);
+      }
+    }
+
+    // Proportional tax calculation if tax percentage / taxes exist
+    let oldTax = Number(booking.taxes) || 0;
+    let newTax = oldTax;
+    let taxDelta = 0;
+    let revenueDelta = Math.abs(delta);
+
+    if (oldTotal > 0 && oldTax > 0) {
+      const taxRatio = oldTax / oldTotal;
+      newTax = Math.round(newTotal * taxRatio);
+      taxDelta = Math.abs(newTax - oldTax);
+      revenueDelta = Math.abs(delta) - taxDelta;
+    }
+
+    return await sequelize.transaction(async (t) => {
+      // 1. Post double-entry journal entry
+      const outstandingAcct = await ChartOfAccount.findOne({ where: { code: "1005", tenantId, environmentId }, transaction: t });
+      const revenueAcct = await ChartOfAccount.findOne({ where: { code: "3001", tenantId, environmentId }, transaction: t });
+      const taxesAcct = await ChartOfAccount.findOne({ where: { code: "2004", tenantId, environmentId }, transaction: t });
+
+      if (!outstandingAcct || !revenueAcct) {
+        throw new BadRequestError("Required accounting Chart of Accounts (1005, 3001) not configured");
+      }
+
+      const journalLines = [];
+      const journalDesc = `Amount Adjustment (${type === "reduce" ? "Credit Note" : "Debit Note"}): ${reason} - Booking #${booking.bookingId}`;
+
+      if (type === "reduce") {
+        // Revenue decreases (Debit), Outstanding decreases (Credit)
+        journalLines.push({ accountId: revenueAcct.id, debit: revenueDelta, credit: 0 });
+        if (taxDelta > 0 && taxesAcct) {
+          journalLines.push({ accountId: taxesAcct.id, debit: taxDelta, credit: 0 });
+        }
+        journalLines.push({ accountId: outstandingAcct.id, debit: 0, credit: Math.abs(delta) });
+      } else {
+        // Outstanding increases (Debit), Revenue increases (Credit)
+        journalLines.push({ accountId: outstandingAcct.id, debit: Math.abs(delta), credit: 0 });
+        journalLines.push({ accountId: revenueAcct.id, debit: 0, credit: revenueDelta });
+        if (taxDelta > 0 && taxesAcct) {
+          journalLines.push({ accountId: taxesAcct.id, debit: 0, credit: taxDelta });
+        }
+      }
+
+      await accountingEngine.postJournal({
+        tenantId,
+        environmentId,
+        date: data.adjustmentDate ? new Date(data.adjustmentDate) : new Date(),
+        description: journalDesc,
+        lines: journalLines,
+        sourceModule: "BookingAdjustment",
+        sourceId: booking.id,
+        bookingId: booking.id,
+        customerId: booking.customerId,
+        createdBy: userId,
+      }, t);
+
+      // 2. Update Customer Statement (AccountStatement)
+      if (booking.customerId) {
+        const currentBalance = await accountStatementRepo.getLatestBalance(
+          { tenantId, environmentId, customerId: booking.customerId },
+          t
+        );
+        const newBalance = type === "reduce" ? (currentBalance - Math.abs(delta)) : (currentBalance + Math.abs(delta));
+
+        await accountStatementRepo.create({
+          tenantId,
+          environmentId,
+          customerId: booking.customerId,
+          date: data.adjustmentDate ? new Date(data.adjustmentDate) : new Date(),
+          description: `Adjustment (${type === "reduce" ? "Credit Note" : "Debit Note"}): ${reason}`,
+          transactionType: type === "reduce" ? "Amount Reduction" : "Additional Charge",
+          referenceId: booking.id,
+          referenceType: "Booking",
+          debit: type === "increase" ? Math.abs(delta) : 0,
+          credit: type === "reduce" ? Math.abs(delta) : 0,
+          balance: newBalance,
+          createdBy: userId,
+        }, { transaction: t });
+      }
+
+      // 3. Update Booking object
+      booking.totalAmount = newTotal;
+      booking.taxes = newTax;
+      if (type === "reduce") {
+        booking.discount = (Number(booking.discount) || 0) + Math.abs(delta);
+      }
+      if (booking.invoiceStatus === "Generated") {
+        booking.invoiceStatus = "Revised";
+      }
+      const noteAppend = `\n[${new Date().toLocaleDateString()}] Amount adjusted by ₹${adjustmentAmount.toLocaleString()} (${type.toUpperCase()}): ${reason}${userName ? ` by ${userName}` : ""}`;
+      booking.notes = (booking.notes || "") + noteAppend;
+
+      await booking.save({ transaction: t, hooks: false });
+
+      // 4. Handle immediate payment or refund if requested
+      let immediateResult = null;
+      if (data.handleImmediate) {
+        if (type === "reduce") {
+          immediateResult = await this._processRefundInternal({
+            booking,
+            amount: adjustmentAmount,
+            paymentMode: data.paymentMode || "Cash",
+            referenceNumber: data.referenceNumber,
+            notes: `Immediate refund for amount reduction: ${reason}`,
+            refundDate: data.adjustmentDate,
+            tenantId,
+            environmentId,
+            userId,
+            transaction: t,
+          });
+        } else if (type === "increase") {
+          immediateResult = await this._processPaymentInternal({
+            booking,
+            amount: adjustmentAmount,
+            paymentMode: data.paymentMode || "Cash",
+            referenceNumber: data.referenceNumber,
+            notes: `Immediate payment for additional charges: ${reason}`,
+            paymentDate: data.adjustmentDate,
+            tenantId,
+            environmentId,
+            userId,
+            transaction: t,
+          });
+        }
+      }
+
+      return {
+        booking,
+        adjustment: {
+          type,
+          amount: adjustmentAmount,
+          oldTotal,
+          newTotal,
+          reason,
+          invoiceStatus: booking.invoiceStatus,
+          immediateResult,
+        }
+      };
+    });
+  }
+
+  /**
+   * Standalone refund issue (e.g., when refundDue > 0 on a settled booking).
+   */
+  async issueRefund(bookingIdParam, data, { tenantId, environmentId, userId, userName }) {
+    let booking = await bookingRepository.findByBookingId(bookingIdParam, { tenantId, environmentId });
+    if (!booking && !isNaN(Number(bookingIdParam))) {
+      booking = await bookingRepository.findById(Number(bookingIdParam), { tenantId, environmentId });
+    }
+    if (!booking) {
+      throw new NotFoundError("Booking");
+    }
+
+    const refundAmt = Math.round(Number(data.amount));
+    if (!refundAmt || refundAmt <= 0) {
+      throw new BadRequestError("Refund amount must be a positive number");
+    }
+
+    // Auto-heal missing customerId if needed
+    if (!booking.customerId) {
+      try {
+        const { customer } = await customerService.findOrCreateCustomer({
+          name: booking.customerName || "Customer",
+          phone: booking.phone || ""
+        }, { tenantId, environmentId, createdBy: userId });
+        booking.customerId = customer.id;
+        await booking.save({ hooks: false });
+      } catch (err) {
+        console.error("Auto-heal customer failed:", err);
+      }
+    }
+
+    return await sequelize.transaction(async (t) => {
+      const result = await this._processRefundInternal({
+        booking,
+        amount: refundAmt,
+        paymentMode: data.paymentMode || "Cash",
+        referenceNumber: data.referenceNumber,
+        notes: data.notes || `Refund issued for Booking #${booking.bookingId}`,
+        refundDate: data.date,
+        tenantId,
+        environmentId,
+        userId,
+        transaction: t,
+      });
+
+      const noteAppend = `\n[${new Date().toLocaleDateString()}] Refund of ₹${refundAmt.toLocaleString()} issued via ${data.paymentMode || "Cash"}${userName ? ` by ${userName}` : ""}`;
+      booking.notes = (booking.notes || "") + noteAppend;
+      await booking.save({ transaction: t, hooks: false });
+
+      return {
+        booking,
+        refund: result,
+      };
+    });
+  }
+
+  /**
+   * Internal helper to record a refund payout inside an existing transaction.
+   */
+  async _processRefundInternal({ booking, amount, paymentMode, referenceNumber, notes, refundDate, tenantId, environmentId, userId, transaction }) {
+    const refundAmt = Math.round(Number(amount));
+    if (!refundAmt || refundAmt <= 0) return null;
+
+    const mode = paymentMode || "Cash";
+    const date = refundDate ? new Date(refundDate) : new Date();
+
+    // 1. Create Payment record with negative amount so totalPaid decreases cleanly
+    const payment = await paymentRepository.create({
+      tenantId,
+      environmentId,
+      bookingId: booking.id,
+      customerId: booking.customerId,
+      amount: -Math.abs(refundAmt),
+      paymentMode: mode,
+      referenceNumber: referenceNumber || "",
+      paymentDate: date.toISOString(),
+      status: "Completed",
+      notes: notes || "Refund payout to customer",
+      createdBy: userId,
+    }, { transaction });
+
+    // 2. Generate Receipt / Refund Voucher record
+    const receipt = await Receipt.create({
+      tenantId,
+      environmentId,
+      paymentId: payment.id,
+      bookingId: booking.id,
+      customerId: booking.customerId,
+      receiptDate: date.toISOString(),
+      amount: -Math.abs(refundAmt),
+      status: "Generated",
+      createdBy: userId,
+    }, { transaction });
+
+    // 3. Update Cash/Bank Book (money leaving business)
+    if (mode === "Cash") {
+      const cashBal = await cashBookRepo.getLatestBalance({ tenantId, environmentId }, transaction);
+      await cashBookRepo.create({
+        tenantId,
+        environmentId,
+        date,
+        description: `Refund Paid: ${notes || ''} (Booking #${booking.bookingId})`,
+        transactionType: "Booking Refund",
+        referenceId: payment.id,
+        referenceType: "Payment",
+        cashIn: 0,
+        cashOut: Math.abs(refundAmt),
+        balance: cashBal - Math.abs(refundAmt),
+        createdBy: userId,
+      }, { transaction });
+    } else {
+      const bankBal = await bankBookRepo.getLatestBalance({ tenantId, environmentId }, transaction);
+      await bankBookRepo.create({
+        tenantId,
+        environmentId,
+        date,
+        description: `Refund Paid via ${mode}: ${notes || ''} (Booking #${booking.bookingId})`,
+        transactionType: `Refund - ${mode}`,
+        referenceId: payment.id,
+        referenceType: "Payment",
+        bankIn: 0,
+        bankOut: Math.abs(refundAmt),
+        balance: bankBal - Math.abs(refundAmt),
+        createdBy: userId,
+      }, { transaction });
+    }
+
+    // 4. Update Customer Statement (AccountStatement)
+    if (booking.customerId) {
+      const currentBalance = await accountStatementRepo.getLatestBalance(
+        { tenantId, environmentId, customerId: booking.customerId },
+        transaction
+      );
+      await accountStatementRepo.create({
+        tenantId,
+        environmentId,
+        customerId: booking.customerId,
+        date,
+        description: `Refund Paid (${mode}): ${notes || ''}`,
+        transactionType: "Refund Paid",
+        referenceId: payment.id,
+        referenceType: "Payment",
+        debit: Math.abs(refundAmt),
+        credit: 0,
+        balance: currentBalance + Math.abs(refundAmt),
+        createdBy: userId,
+      }, { transaction });
+    }
+
+    // 5. Post Double-Entry Journal for Refund
+    const assetCode = mode === "Cash" ? "1001" : "1002";
+    const assetAcct = await ChartOfAccount.findOne({ where: { code: assetCode, tenantId, environmentId }, transaction });
+    const outstandingAcct = await ChartOfAccount.findOne({ where: { code: "1005", tenantId, environmentId }, transaction });
+
+    if (assetAcct && outstandingAcct) {
+      await accountingEngine.postJournal({
+        tenantId,
+        environmentId,
+        date,
+        description: `Refund Paid via ${mode} - ${booking.customerName} (Booking #${booking.bookingId})`,
+        lines: [
+          { accountId: outstandingAcct.id, debit: Math.abs(refundAmt), credit: 0 },
+          { accountId: assetAcct.id, debit: 0, credit: Math.abs(refundAmt) },
+        ],
+        sourceModule: "Refund",
+        sourceId: payment.id,
+        bookingId: booking.id,
+        customerId: booking.customerId,
+        createdBy: userId,
+      }, transaction);
+    }
+
+    // 6. Update booking.advance
+    booking.advance = Math.max(0, (Number(booking.advance) || 0) - Math.abs(refundAmt));
+    await booking.save({ transaction, hooks: false });
+
+    return { payment, receipt };
+  }
+
+  /**
+   * Internal helper to record an immediate payment collection inside an existing transaction.
+   */
+  async _processPaymentInternal({ booking, amount, paymentMode, referenceNumber, notes, paymentDate, tenantId, environmentId, userId, transaction }) {
+    const payAmt = Math.round(Number(amount));
+    if (!payAmt || payAmt <= 0) return null;
+
+    const mode = paymentMode || "Cash";
+    const date = paymentDate ? new Date(paymentDate) : new Date();
+
+    const payment = await paymentRepository.create({
+      tenantId,
+      environmentId,
+      bookingId: booking.id,
+      customerId: booking.customerId,
+      amount: payAmt,
+      paymentMode: mode,
+      referenceNumber: referenceNumber || "",
+      paymentDate: date.toISOString(),
+      status: "Completed",
+      notes: notes || "Payment collected",
+      createdBy: userId,
+    }, { transaction });
+
+    const receipt = await Receipt.create({
+      tenantId,
+      environmentId,
+      paymentId: payment.id,
+      bookingId: booking.id,
+      customerId: booking.customerId,
+      receiptDate: date.toISOString(),
+      amount: payAmt,
+      status: "Generated",
+      createdBy: userId,
+    }, { transaction });
+
+    if (mode === "Cash") {
+      const cashBal = await cashBookRepo.getLatestBalance({ tenantId, environmentId }, transaction);
+      await cashBookRepo.create({
+        tenantId,
+        environmentId,
+        date,
+        description: `Payment Received: ${notes || ''} (Booking #${booking.bookingId})`,
+        transactionType: "Payment Received",
+        referenceId: payment.id,
+        referenceType: "Payment",
+        cashIn: payAmt,
+        cashOut: 0,
+        balance: cashBal + payAmt,
+        createdBy: userId,
+      }, { transaction });
+    } else {
+      const bankBal = await bankBookRepo.getLatestBalance({ tenantId, environmentId }, transaction);
+      await bankBookRepo.create({
+        tenantId,
+        environmentId,
+        date,
+        description: `Payment Received via ${mode}: ${notes || ''} (Booking #${booking.bookingId})`,
+        transactionType: mode,
+        referenceId: payment.id,
+        referenceType: "Payment",
+        bankIn: payAmt,
+        bankOut: 0,
+        balance: bankBal + payAmt,
+        createdBy: userId,
+      }, { transaction });
+    }
+
+    if (booking.customerId) {
+      const currentBalance = await accountStatementRepo.getLatestBalance(
+        { tenantId, environmentId, customerId: booking.customerId },
+        transaction
+      );
+      await accountStatementRepo.create({
+        tenantId,
+        environmentId,
+        customerId: booking.customerId,
+        date,
+        description: `Payment Received (${mode}): ${notes || ''}`,
+        transactionType: "Payment Received",
+        referenceId: payment.id,
+        referenceType: "Payment",
+        debit: 0,
+        credit: payAmt,
+        balance: currentBalance - payAmt,
+        createdBy: userId,
+      }, { transaction });
+    }
+
+    const assetCode = mode === "Cash" ? "1001" : "1002";
+    const assetAcct = await ChartOfAccount.findOne({ where: { code: assetCode, tenantId, environmentId }, transaction });
+    const outstandingAcct = await ChartOfAccount.findOne({ where: { code: "1005", tenantId, environmentId }, transaction });
+
+    if (assetAcct && outstandingAcct) {
+      await accountingEngine.postJournal({
+        tenantId,
+        environmentId,
+        date,
+        description: `Payment Received via ${mode} - ${booking.customerName} (Booking #${booking.bookingId})`,
+        lines: [
+          { accountId: assetAcct.id, debit: payAmt, credit: 0 },
+          { accountId: outstandingAcct.id, debit: 0, credit: payAmt },
+        ],
+        sourceModule: "Payment",
+        sourceId: payment.id,
+        bookingId: booking.id,
+        customerId: booking.customerId,
+        createdBy: userId,
+      }, transaction);
+    }
+
+    booking.advance = (Number(booking.advance) || 0) + payAmt;
+    await booking.save({ transaction, hooks: false });
+
+    return { payment, receipt };
+  }
 }
 
 module.exports = new BookingService();
+

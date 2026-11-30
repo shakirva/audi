@@ -2,12 +2,15 @@ import React, { useState, useEffect } from "react";
 import { useParams, Link } from "react-router-dom";
 import { 
   ArrowLeft, CreditCard, Receipt as ReceiptIcon, FileText, 
-  TrendingUp, Clock, History, LayoutDashboard, Wallet, Download, Eye 
+  TrendingUp, Clock, History, LayoutDashboard, Wallet, Download, Eye,
+  SlidersHorizontal, ArrowDownRight, AlertCircle
 } from "lucide-react";
 import { accountsAPI, bookingsAPI, isPlanRestriction } from "../../services/api";
 import { useToast } from "../../components/Toast";
 import CollectPaymentModal from "./CollectPaymentModal";
 import AddExpenseModal from "./AddExpenseModal";
+import AdjustAmountModal from "./AdjustAmountModal";
+import IssueRefundModal from "./IssueRefundModal";
 import { generateQuotation, generateAgreement, generateInvoice, generateReceiptSummary, generateReceipt, generateStatement, generateConsolidatedBill, generateProformaInvoice } from "../../utils/documentGenerator";
 
 export default function BookingFinancialDashboard() {
@@ -22,6 +25,8 @@ export default function BookingFinancialDashboard() {
   
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false);
+  const [isAdjustModalOpen, setIsAdjustModalOpen] = useState(false);
+  const [isRefundModalOpen, setIsRefundModalOpen] = useState(false);
 
   useEffect(() => {
     fetchLedger();
@@ -133,22 +138,71 @@ export default function BookingFinancialDashboard() {
         <Link to="/finance/booking-accounts" style={{ background: "#fff", border: "1px solid #e2e8f0", padding: 8, borderRadius: 8, color: "#64748b", textDecoration: "none", display: "flex", alignItems: "center", marginTop: 4 }}>
           <ArrowLeft size={18} />
         </Link>
-        <div style={{ flex: 1 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-            <h1 style={{ fontSize: 24, fontWeight: 800, margin: 0, color: "#0f172a", lineHeight: 1.2 }}>Booking Financial Center</h1>
-            <span style={{ background: "#f1f5f9", color: "#475569", padding: "4px 8px", borderRadius: 6, fontSize: 12, fontWeight: 700, whiteSpace: "nowrap" }}>
-              Ref: {data.booking.bookingId}
-            </span>
-            {data.booking.status === "Closed" && data.booking.billNumber && (
-              <span style={{ background: "#ecfdf5", color: "#065f46", border: "1px solid #a7f3d0", padding: "4px 8px", borderRadius: 6, fontSize: 12, fontWeight: 700, whiteSpace: "nowrap" }}>
-                Bill No: {data.booking.billNumber}
+        <div style={{ flex: 1, display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: 12 }}>
+          <div>
+            <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+              <h1 style={{ fontSize: 24, fontWeight: 800, margin: 0, color: "#0f172a", lineHeight: 1.2 }}>Booking Financial Center</h1>
+              <span style={{ background: "#f1f5f9", color: "#475569", padding: "4px 8px", borderRadius: 6, fontSize: 12, fontWeight: 700, whiteSpace: "nowrap" }}>
+                Ref: {data.booking.bookingId}
               </span>
-            )}
+              {data.booking.status === "Closed" && data.booking.billNumber && (
+                <span style={{ background: "#ecfdf5", color: "#065f46", border: "1px solid #a7f3d0", padding: "4px 8px", borderRadius: 6, fontSize: 12, fontWeight: 700, whiteSpace: "nowrap" }}>
+                  Bill No: {data.booking.billNumber}
+                </span>
+              )}
+              {data.booking.invoiceStatus === "Revised" && (
+                <span style={{ background: "#fef3c7", color: "#b45309", border: "1px solid #fde68a", padding: "4px 8px", borderRadius: 6, fontSize: 12, fontWeight: 700, whiteSpace: "nowrap" }}>
+                  Revised Invoice
+                </span>
+              )}
+            </div>
+            <div style={{ fontSize: 14, color: "#64748b", marginTop: 8, display: "flex", flexWrap: "wrap", gap: 4 }}>
+              <span>Customer: <strong style={{ color: "#334155" }}>{data.booking.Customer?.name || data.booking.customerName}</strong></span>
+              <span className="hidden sm:inline">•</span>
+              <span>Event: {new Date(data.booking.date).toLocaleDateString()}</span>
+            </div>
           </div>
-          <div style={{ fontSize: 14, color: "#64748b", marginTop: 8, display: "flex", flexWrap: "wrap", gap: 4 }}>
-            <span>Customer: <strong style={{ color: "#334155" }}>{data.booking.Customer?.name}</strong></span>
-            <span className="hidden sm:inline">•</span>
-            <span>Event: {new Date(data.booking.date).toLocaleDateString()}</span>
+
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            {data.refundDue > 0 && (
+              <button
+                onClick={() => setIsRefundModalOpen(true)}
+                style={{
+                  background: "#fffbeb",
+                  color: "#b45309",
+                  border: "1px solid #fde68a",
+                  padding: "8px 14px",
+                  borderRadius: 8,
+                  fontWeight: 700,
+                  fontSize: 13,
+                  cursor: "pointer",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                }}
+              >
+                <ArrowDownRight size={15} /> Issue Refund ({formatMoney(data.refundDue)})
+              </button>
+            )}
+            <button
+              onClick={() => setIsAdjustModalOpen(true)}
+              style={{
+                background: "#fff",
+                color: "#0f172a",
+                border: "1px solid #cbd5e1",
+                padding: "8px 14px",
+                borderRadius: 8,
+                fontWeight: 600,
+                fontSize: 13,
+                cursor: "pointer",
+                display: "flex",
+                alignItems: "center",
+                gap: 6,
+                boxShadow: "0 1px 2px rgba(0,0,0,0.05)"
+              }}
+            >
+              <SlidersHorizontal size={15} /> ± Adjust Amount
+            </button>
           </div>
         </div>
       </div>
@@ -198,10 +252,20 @@ export default function BookingFinancialDashboard() {
                 <div style={{ fontSize: 12, fontWeight: 700, color: "#166534", textTransform: "uppercase", marginBottom: 8 }}>Total Received</div>
                 <div style={{ fontSize: 24, fontWeight: 800, color: "#16a34a" }}>{formatMoney(data.totalPaid)}</div>
               </div>
-              <div style={{ padding: 20, background: "#fef2f2", borderRadius: 12, border: "1px solid #fee2e2" }}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: "#991b1b", textTransform: "uppercase", marginBottom: 8 }}>Outstanding</div>
-                <div style={{ fontSize: 24, fontWeight: 800, color: "#dc2626" }}>{formatMoney(data.outstanding)}</div>
-              </div>
+              {data.refundDue > 0 ? (
+                <div style={{ padding: 20, background: "#fffbeb", borderRadius: 12, border: "1px solid #fde68a" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: "#92400e", textTransform: "uppercase" }}>Refund Due</div>
+                    <span style={{ fontSize: 10, background: "#fef3c7", color: "#b45309", padding: "2px 6px", borderRadius: 4, fontWeight: 700 }}>Payout Due</span>
+                  </div>
+                  <div style={{ fontSize: 24, fontWeight: 800, color: "#b45309" }}>{formatMoney(data.refundDue)}</div>
+                </div>
+              ) : (
+                <div style={{ padding: 20, background: data.outstanding > 0 ? "#fef2f2" : "#f8fafc", borderRadius: 12, border: data.outstanding > 0 ? "1px solid #fee2e2" : "1px solid #e2e8f0" }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: data.outstanding > 0 ? "#991b1b" : "#64748b", textTransform: "uppercase", marginBottom: 8 }}>Outstanding</div>
+                  <div style={{ fontSize: 24, fontWeight: 800, color: data.outstanding > 0 ? "#dc2626" : "#16a34a" }}>{formatMoney(data.outstanding)}</div>
+                </div>
+              )}
               <div style={{ padding: 20, background: "#f0f9ff", borderRadius: 12, border: "1px solid #e0f2fe" }}>
                 <div style={{ fontSize: 12, fontWeight: 700, color: "#075985", textTransform: "uppercase", marginBottom: 8 }}>Net Profit</div>
                 <div style={{ fontSize: 24, fontWeight: 800, color: data.netProfit >= 0 ? "#0ea5e9" : "#dc2626" }}>{formatMoney(data.netProfit)}</div>
@@ -263,15 +327,38 @@ export default function BookingFinancialDashboard() {
 
         {activeTab === "payments" && (
           <div>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24, flexWrap: "wrap", gap: 12 }}>
               <h2 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: "#0f172a" }}>Payments Received</h2>
-              <button 
-                onClick={() => setIsPaymentModalOpen(true)}
-                style={{ background: "#0f172a", color: "#fff", border: "none", padding: "8px 16px", borderRadius: 8, fontWeight: 600, cursor: "pointer", fontSize: 13 }}
-              >
-                + Collect Payment
-              </button>
+              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                {data.refundDue > 0 && (
+                  <button 
+                    onClick={() => setIsRefundModalOpen(true)}
+                    style={{ background: "#fffbeb", color: "#b45309", border: "1px solid #fde68a", padding: "8px 16px", borderRadius: 8, fontWeight: 700, cursor: "pointer", fontSize: 13, display: "flex", alignItems: "center", gap: 6 }}
+                  >
+                    <ArrowDownRight size={15} /> Issue Refund ({formatMoney(data.refundDue)})
+                  </button>
+                )}
+                <button 
+                  onClick={() => setIsPaymentModalOpen(true)}
+                  style={{ background: "#0f172a", color: "#fff", border: "none", padding: "8px 16px", borderRadius: 8, fontWeight: 600, cursor: "pointer", fontSize: 13 }}
+                >
+                  + Collect Payment
+                </button>
+              </div>
             </div>
+
+            {data.refundDue > 0 && (
+              <div style={{ background: "#fffbeb", border: "1px solid #fde68a", color: "#92400e", padding: "12px 16px", borderRadius: 10, fontSize: 13, fontWeight: 600, marginBottom: 16, display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+                <span>A refund payout of <strong>{formatMoney(data.refundDue)}</strong> is due to the customer following an amount adjustment.</span>
+                <button
+                  onClick={() => setIsRefundModalOpen(true)}
+                  style={{ background: "#b45309", color: "#fff", border: "none", padding: "6px 12px", borderRadius: 6, fontSize: 12, fontWeight: 700, cursor: "pointer" }}
+                >
+                  Issue Refund Now
+                </button>
+              </div>
+            )}
+
             {data.payments.length === 0 ? (
               <div style={{ padding: 40, textAlign: "center", color: "#94a3b8" }}>No payments recorded yet.</div>
             ) : (
@@ -288,45 +375,69 @@ export default function BookingFinancialDashboard() {
                       </tr>
                     </thead>
                     <tbody>
-                      {data.payments.map(p => (
-                        <tr key={p.id} style={{ borderBottom: "1px solid #f1f5f9" }}>
-                          <td style={{ padding: "16px", fontWeight: 600, color: "#334155" }}>{p.Receipt?.receiptNumber || "-"}</td>
-                          <td style={{ padding: "16px", color: "#475569" }}>{new Date(p.createdAt).toLocaleDateString()}</td>
-                          <td style={{ padding: "16px", color: "#475569" }}>{p.paymentMode}</td>
-                          <td style={{ padding: "16px", fontWeight: 700, color: "#16a34a" }}>{formatMoney(p.amount)}</td>
-                          <td style={{ padding: "16px", display: "flex", gap: 8 }}>
-                            <button onClick={() => generateReceipt(p, data.booking)} style={{ padding: "4px 8px", fontSize: 12, borderRadius: 4, border: "1px solid #e2e8f0", background: "#fff", cursor: "pointer" }}>Print Receipt</button>
-                          </td>
-                        </tr>
-                      ))}
+                      {data.payments.map(p => {
+                        const isRefund = p.amount < 0;
+                        return (
+                          <tr key={p.id} style={{ borderBottom: "1px solid #f1f5f9", background: isRefund ? "#fffbeb15" : "transparent" }}>
+                            <td style={{ padding: "16px", fontWeight: 600, color: "#334155" }}>
+                              {p.Receipt?.receiptNumber || (isRefund ? "REFUND" : "-")}
+                              {isRefund && (
+                                <span style={{ marginLeft: 6, background: "#fef3c7", color: "#b45309", padding: "2px 6px", borderRadius: 4, fontSize: 10, fontWeight: 700 }}>
+                                  Refund
+                                </span>
+                              )}
+                            </td>
+                            <td style={{ padding: "16px", color: "#475569" }}>{new Date(p.createdAt).toLocaleDateString()}</td>
+                            <td style={{ padding: "16px", color: "#475569" }}>{p.paymentMode}</td>
+                            <td style={{ padding: "16px", fontWeight: 700, color: isRefund ? "#dc2626" : "#16a34a" }}>
+                              {isRefund ? `- ${formatMoney(Math.abs(p.amount))}` : formatMoney(p.amount)}
+                            </td>
+                            <td style={{ padding: "16px", display: "flex", gap: 8 }}>
+                              <button onClick={() => generateReceipt(p, data.booking)} style={{ padding: "4px 8px", fontSize: 12, borderRadius: 4, border: "1px solid #e2e8f0", background: "#fff", cursor: "pointer" }}>
+                                {isRefund ? "Print Voucher" : "Print Receipt"}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
 
                 {/* Mobile Card View */}
                 <div className="block md:hidden flex flex-col gap-4">
-                  {data.payments.map(p => (
-                    <div key={p.id} style={{ background: "#fff", borderRadius: 12, border: "1px solid #e2e8f0", padding: 16, boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 12 }}>
-                        <div>
-                          <div style={{ fontWeight: 700, color: "#1e293b", fontSize: 15 }}>{p.Receipt?.receiptNumber || "-"}</div>
-                          <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>{new Date(p.createdAt).toLocaleDateString()}</div>
+                  {data.payments.map(p => {
+                    const isRefund = p.amount < 0;
+                    return (
+                      <div key={p.id} style={{ background: "#fff", borderRadius: 12, border: isRefund ? "1px solid #fde68a" : "1px solid #e2e8f0", padding: 16, boxShadow: "0 1px 3px rgba(0,0,0,0.05)" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 12 }}>
+                          <div>
+                            <div style={{ fontWeight: 700, color: "#1e293b", fontSize: 15, display: "flex", alignItems: "center", gap: 6 }}>
+                              {p.Receipt?.receiptNumber || (isRefund ? "REFUND" : "-")}
+                              {isRefund && (
+                                <span style={{ background: "#fef3c7", color: "#b45309", padding: "2px 6px", borderRadius: 4, fontSize: 10, fontWeight: 700 }}>
+                                  Refund
+                                </span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: 12, color: "#64748b", marginTop: 2 }}>{new Date(p.createdAt).toLocaleDateString()}</div>
+                          </div>
+                          <div style={{ fontSize: 14, fontWeight: 700, color: isRefund ? "#dc2626" : "#16a34a" }}>
+                            {isRefund ? `- ${formatMoney(Math.abs(p.amount))}` : formatMoney(p.amount)}
+                          </div>
                         </div>
-                        <div style={{ fontSize: 14, fontWeight: 700, color: "#16a34a" }}>
-                          {formatMoney(p.amount)}
+                        
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px dashed #e2e8f0", paddingTop: 12 }}>
+                          <div style={{ background: "#f1f5f9", padding: "4px 8px", borderRadius: 6, fontSize: 11, fontWeight: 700, color: "#475569" }}>
+                            {p.paymentMode}
+                          </div>
+                          <button onClick={() => generateReceipt(p, data.booking)} style={{ padding: "4px 12px", fontSize: 12, fontWeight: 600, borderRadius: 6, border: "1px solid #e2e8f0", background: "#fff", color: "#0f172a", cursor: "pointer" }}>
+                            {isRefund ? "Print Voucher" : "Print Receipt"}
+                          </button>
                         </div>
                       </div>
-                      
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px dashed #e2e8f0", paddingTop: 12 }}>
-                        <div style={{ background: "#f1f5f9", padding: "4px 8px", borderRadius: 6, fontSize: 11, fontWeight: 700, color: "#475569" }}>
-                          {p.paymentMode}
-                        </div>
-                        <button onClick={() => generateReceipt(p, data.booking)} style={{ padding: "4px 12px", fontSize: 12, fontWeight: 600, borderRadius: 6, border: "1px solid #e2e8f0", background: "#fff", color: "#0f172a", cursor: "pointer" }}>
-                          Print Receipt
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </>
             )}
@@ -736,7 +847,20 @@ export default function BookingFinancialDashboard() {
                 </span>
               </div>
 
-              {data.booking.invoiceStatus === "Generated" || data.booking.invoiceStatus === "Revised" ? (
+              {data.refundDue > 0 ? (
+                <div style={{ background: "#fffbeb", border: "1px solid #fde68a", color: "#92400e", padding: 16, borderRadius: 8, fontSize: 14, fontWeight: 600, lineHeight: 1.5, display: "flex", flexDirection: "column", gap: 12 }}>
+                  <div>
+                    An amount reduction has been processed on this booking. <br/>
+                    A refund payout of <strong>{formatMoney(data.refundDue)}</strong> is due to the customer.
+                  </div>
+                  <button
+                    onClick={() => setIsRefundModalOpen(true)}
+                    style={{ background: "#b45309", color: "#fff", border: "none", padding: "10px 16px", borderRadius: 8, fontWeight: 700, cursor: "pointer", fontSize: 13, alignSelf: "flex-start", display: "flex", alignItems: "center", gap: 6 }}
+                  >
+                    <ArrowDownRight size={16} /> Issue Refund to Customer ({formatMoney(data.refundDue)})
+                  </button>
+                </div>
+              ) : data.booking.invoiceStatus === "Generated" || data.booking.invoiceStatus === "Revised" ? (
                 data.outstanding > 0 ? (
                   <div style={{ background: "#fef3c7", color: "#b45309", padding: 16, borderRadius: 8, fontSize: 14, fontWeight: 600, lineHeight: 1.5 }}>
                     Additional charges have been applied after generating the invoice. <br/>
@@ -793,6 +917,35 @@ export default function BookingFinancialDashboard() {
                 </div>
               )}
             </div>
+
+            {/* Price & Amount Adjustment Section */}
+            <div style={{ marginTop: 24, padding: 24, border: "1px solid #e2e8f0", borderRadius: 12, maxWidth: 500, background: "#f8fafc" }}>
+              <div style={{ marginBottom: 16 }}>
+                <h3 style={{ fontSize: 15, fontWeight: 700, color: "#0f172a", margin: "0 0 6px" }}>Price & Amount Adjustment</h3>
+                <p style={{ fontSize: 13, color: "#64748b", margin: 0, lineHeight: 1.5 }}>
+                  Need to change the settled amount? Apply concessions, post-event discounts, damage deductions, or overtime charges with automated double-entry accounting records.
+                </p>
+              </div>
+              <button
+                onClick={() => setIsAdjustModalOpen(true)}
+                style={{
+                  background: "#fff",
+                  color: "#0f172a",
+                  border: "1px solid #cbd5e1",
+                  padding: "10px 18px",
+                  borderRadius: 8,
+                  fontWeight: 700,
+                  fontSize: 13,
+                  cursor: "pointer",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  boxShadow: "0 1px 2px rgba(0,0,0,0.05)"
+                }}
+              >
+                <SlidersHorizontal size={15} /> Adjust Settled Amount
+              </button>
+            </div>
           </div>
         )}
 
@@ -817,6 +970,34 @@ export default function BookingFinancialDashboard() {
           onClose={() => setIsExpenseModalOpen(false)}
           onSuccess={() => {
             setIsExpenseModalOpen(false);
+            fetchLedger();
+          }}
+        />
+      )}
+
+      {isAdjustModalOpen && (
+        <AdjustAmountModal
+          open={isAdjustModalOpen}
+          booking={data.booking}
+          totalPaid={data.totalPaid}
+          outstanding={data.outstanding}
+          refundDue={data.refundDue}
+          onClose={() => setIsAdjustModalOpen(false)}
+          onSuccess={() => {
+            setIsAdjustModalOpen(false);
+            fetchLedger();
+          }}
+        />
+      )}
+
+      {isRefundModalOpen && (
+        <IssueRefundModal
+          open={isRefundModalOpen}
+          booking={data.booking}
+          refundDue={data.refundDue}
+          onClose={() => setIsRefundModalOpen(false)}
+          onSuccess={() => {
+            setIsRefundModalOpen(false);
             fetchLedger();
           }}
         />
