@@ -50,6 +50,19 @@ export default function Expenses() {
   const [deleteId, setDeleteId]       = useState(null);
   const [categories, setCategories]   = useState([]);
 
+  const currentYear = now.getFullYear();
+  const yearOptions = useMemo(() => {
+    const startYear = currentYear - 5;
+    const endYear = currentYear + 5;
+    const years = [];
+    for (let y = startYear; y <= endYear; y++) years.push(y);
+    if (!years.includes(filterYear)) {
+      years.push(filterYear);
+      years.sort((a, b) => a - b);
+    }
+    return years;
+  }, [currentYear, filterYear]);
+
   const dynamicCategories = useMemo(() => {
     return categories.map((c, i) => {
       const existing = CATEGORIES.find(x => x.label === c);
@@ -162,12 +175,67 @@ export default function Expenses() {
       </div>
 
       {/* ── Month navigator ── */}
-      <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 16, justifyContent: "center", flexWrap: "wrap" }}>
-        <button onClick={prevMonth} style={{ width: 28, height: 28, borderRadius: 7, border: "1px solid #e5e7eb", background: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 14 }}>‹</button>
-        <span style={{ fontFamily: "'Playfair Display', serif", fontWeight: 700, fontSize: 14, color: "#111827", minWidth: 140, textAlign: "center" }}>
-          {MONTHS[filterMonth]} {filterYear}
-        </span>
-        <button onClick={nextMonth} style={{ width: 28, height: 28, borderRadius: 7, border: "1px solid #e5e7eb", background: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 14 }}>›</button>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16, justifyContent: "center", flexWrap: "wrap" }}>
+        <button onClick={prevMonth} title="Previous Month" style={{ width: 32, height: 32, borderRadius: 8, border: "1px solid #cbd5e1", background: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 16, color: "#475569" }}>‹</button>
+        <select
+          value={filterMonth}
+          onChange={(e) => setFilterMonth(Number(e.target.value))}
+          aria-label="Select Month"
+          style={{
+            fontFamily: "'DM Sans', sans-serif",
+            fontSize: 13,
+            fontWeight: 700,
+            color: "#0f172a",
+            background: "#fff",
+            border: "1px solid #cbd5e1",
+            borderRadius: 8,
+            padding: "4px 26px 4px 10px",
+            cursor: "pointer",
+            outline: "none",
+            appearance: "none",
+            WebkitAppearance: "none",
+            MozAppearance: "none",
+            backgroundImage: `url("data:image/svg+xml;utf8,<svg fill='%23475569' height='16' viewBox='0 0 24 24' width='16' xmlns='http://www.w3.org/2000/svg'><path d='M7 10l5 5 5-5z'/></svg>")`,
+            backgroundRepeat: "no-repeat",
+            backgroundPosition: "right 6px center",
+            boxShadow: "0 1px 2px rgba(0,0,0,0.04)",
+            height: 32,
+          }}
+        >
+          {MONTHS.map((m, idx) => (
+            <option key={idx} value={idx}>{m}</option>
+          ))}
+        </select>
+        <select
+          value={filterYear}
+          onChange={(e) => setFilterYear(Number(e.target.value))}
+          aria-label="Select Year"
+          style={{
+            fontFamily: "'DM Sans', sans-serif",
+            fontSize: 13,
+            fontWeight: 700,
+            color: "#0f172a",
+            background: "#fff",
+            border: "1px solid #cbd5e1",
+            borderRadius: 8,
+            padding: "4px 24px 4px 10px",
+            cursor: "pointer",
+            outline: "none",
+            appearance: "none",
+            WebkitAppearance: "none",
+            MozAppearance: "none",
+            backgroundImage: `url("data:image/svg+xml;utf8,<svg fill='%23475569' height='16' viewBox='0 0 24 24' width='16' xmlns='http://www.w3.org/2000/svg'><path d='M7 10l5 5 5-5z'/></svg>")`,
+            backgroundRepeat: "no-repeat",
+            backgroundPosition: "right 4px center",
+            boxShadow: "0 1px 2px rgba(0,0,0,0.04)",
+            height: 32,
+          }}
+        >
+          {yearOptions.map((y) => (
+            <option key={y} value={y}>{y}</option>
+          ))}
+        </select>
+        <button onClick={nextMonth} title="Next Month" style={{ width: 32, height: 32, borderRadius: 8, border: "1px solid #cbd5e1", background: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 16, color: "#475569" }}>›</button>
       </div>
 
       {/* ── Summary cards ── */}

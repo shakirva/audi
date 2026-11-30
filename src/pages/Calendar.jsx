@@ -33,6 +33,21 @@ export default function Calendar() {
   const { bookings, refetch } = useBookings();
   const [year,  setYear]          = useState(now.getFullYear());
   const [month, setMonth]         = useState(now.getMonth());
+
+  const currentYear = now.getFullYear();
+  const yearOptions = useMemo(() => {
+    const startYear = currentYear - 5;
+    const endYear = currentYear + 10;
+    const years = [];
+    for (let y = startYear; y <= endYear; y++) {
+      years.push(y);
+    }
+    if (!years.includes(year)) {
+      years.push(year);
+      years.sort((a, b) => a - b);
+    }
+    return years;
+  }, [currentYear, year]);
   const [selected, setSelected]   = useState(null);
   const [showModal, setShowModal] = useState(false);
   const [blackoutDates, setBlackoutDates] = useState([]);
@@ -204,29 +219,105 @@ export default function Calendar() {
         
         {/* Month Navigation & Controls Bar */}
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "16px 20px", borderBottom: "1px solid #f3f4f6", flexWrap: "wrap", gap: 10 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: 18, fontWeight: 700, color: "#111827", margin: "0 4px 0 0" }}>
-              {MONTHS[month]} {year}
-            </h2>
-            <div style={{ display: "inline-flex", alignItems: "center", border: "1px solid #e2e8f0", borderRadius: 8, background: "#f8fafc", overflow: "hidden" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            {/* Month & Year Selects */}
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <select
+                value={month}
+                onChange={(e) => {
+                  const newM = Number(e.target.value);
+                  setMonth(newM);
+                  if (selected && selected > getDaysInMonth(year, newM)) {
+                    setSelected(null);
+                  }
+                }}
+                aria-label="Select Month"
+                style={{
+                  fontFamily: "'DM Sans', sans-serif",
+                  fontSize: 14,
+                  fontWeight: 700,
+                  color: "#0f172a",
+                  background: "#fff",
+                  border: "1px solid #cbd5e1",
+                  borderRadius: 8,
+                  padding: "5px 28px 5px 10px",
+                  cursor: "pointer",
+                  outline: "none",
+                  appearance: "none",
+                  WebkitAppearance: "none",
+                  MozAppearance: "none",
+                  backgroundImage: `url("data:image/svg+xml;utf8,<svg fill='%23475569' height='16' viewBox='0 0 24 24' width='16' xmlns='http://www.w3.org/2000/svg'><path d='M7 10l5 5 5-5z'/></svg>")`,
+                  backgroundRepeat: "no-repeat",
+                  backgroundPosition: "right 6px center",
+                  boxShadow: "0 1px 2px rgba(0,0,0,0.04)",
+                  height: 34,
+                }}
+              >
+                {MONTHS.map((m, idx) => (
+                  <option key={idx} value={idx}>{m}</option>
+                ))}
+              </select>
+
+              <select
+                value={year}
+                onChange={(e) => {
+                  const newY = Number(e.target.value);
+                  setYear(newY);
+                  if (selected && selected > getDaysInMonth(newY, month)) {
+                    setSelected(null);
+                  }
+                }}
+                aria-label="Select Year"
+                style={{
+                  fontFamily: "'DM Sans', sans-serif",
+                  fontSize: 14,
+                  fontWeight: 700,
+                  color: "#0f172a",
+                  background: "#fff",
+                  border: "1px solid #cbd5e1",
+                  borderRadius: 8,
+                  padding: "5px 26px 5px 10px",
+                  cursor: "pointer",
+                  outline: "none",
+                  appearance: "none",
+                  WebkitAppearance: "none",
+                  MozAppearance: "none",
+                  backgroundImage: `url("data:image/svg+xml;utf8,<svg fill='%23475569' height='16' viewBox='0 0 24 24' width='16' xmlns='http://www.w3.org/2000/svg'><path d='M7 10l5 5 5-5z'/></svg>")`,
+                  backgroundRepeat: "no-repeat",
+                  backgroundPosition: "right 4px center",
+                  boxShadow: "0 1px 2px rgba(0,0,0,0.04)",
+                  height: 34,
+                }}
+              >
+                {yearOptions.map((y) => (
+                  <option key={y} value={y}>{y}</option>
+                ))}
+              </select>
+            </div>
+
+            {/* Stepper Buttons (< and >) */}
+            <div style={{ display: "inline-flex", alignItems: "center", border: "1px solid #cbd5e1", borderRadius: 8, background: "#f8fafc", overflow: "hidden", height: 34, boxShadow: "0 1px 2px rgba(0,0,0,0.04)" }}>
               <button 
                 onClick={prev} 
                 title="Previous Month"
-                style={{ width: 32, height: 32, border: "none", borderRight: "1px solid #e2e8f0", background: "transparent", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "#374151" }}
+                style={{ width: 34, height: 34, border: "none", borderRight: "1px solid #cbd5e1", background: "transparent", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "#374151" }}
               >
                 <ChevronLeft size={16} />
               </button>
               <button 
                 onClick={next} 
                 title="Next Month"
-                style={{ width: 32, height: 32, border: "none", background: "transparent", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "#374151" }}
+                style={{ width: 34, height: 34, border: "none", background: "transparent", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "#374151" }}
               >
                 <ChevronRight size={16} />
               </button>
             </div>
+
+            {/* Today Button */}
             <button 
               onClick={goToToday}
-              style={{ padding: "5px 10px", borderRadius: 8, border: "1px solid #e5e7eb", background: "#fff", cursor: "pointer", fontSize: 11, fontWeight: 700, color: "#1B4332", marginLeft: 4 }}
+              title="Jump to Current Month"
+              style={{ padding: "0 12px", height: 34, borderRadius: 8, border: "1px solid #cbd5e1", background: "#fff", cursor: "pointer", fontSize: 12, fontWeight: 700, color: "#1B4332", display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 1px 2px rgba(0,0,0,0.04)" }}
             >
               Today
             </button>

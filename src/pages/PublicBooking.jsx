@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { ChevronLeft, ChevronRight, CheckCircle, CheckCircle2, X, Play, Images, User, Building2, Calendar, Users } from "lucide-react";
 import Logo from "../components/Logo";
 import { useParams } from "react-router-dom";
@@ -489,6 +489,19 @@ function PublicBookingInner() {
   const now = new Date();
   const [year,  setYear]  = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth());
+
+  const currentYear = now.getFullYear();
+  const yearOptions = useMemo(() => {
+    const startYear = currentYear - 1;
+    const endYear = currentYear + 10;
+    const years = [];
+    for (let y = startYear; y <= endYear; y++) years.push(y);
+    if (!years.includes(year)) {
+      years.push(year);
+      years.sort((a, b) => a - b);
+    }
+    return years;
+  }, [currentYear, year]);
   const [selectedDate, setSelectedDate] = useState(null);
   const [showForm, setShowForm] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -599,16 +612,77 @@ function PublicBookingInner() {
         <div style={{ background: "#fff", borderRadius: 24, boxShadow: "0 32px 80px rgba(0,0,0,0.4)", overflow: "hidden" }}>
 
           {/* Month nav */}
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "20px 28px", borderBottom: "1px solid #f3f4f6" }}>
-            <button onClick={prev} style={{ width: 36, height: 36, borderRadius: 10, border: "1px solid #e5e7eb", background: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "#374151" }}>
-              <ChevronLeft size={16} />
-            </button>
-            <h2 style={{ fontFamily: "'Playfair Display', serif", fontSize: 20, fontWeight: 700, color: "#111827" }}>
-              {MONTHS[month]} {year}
-            </h2>
-            <button onClick={next} style={{ width: 36, height: 36, borderRadius: 10, border: "1px solid #e5e7eb", background: "#fff", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "#374151" }}>
-              <ChevronRight size={16} />
-            </button>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "18px 24px", borderBottom: "1px solid #f3f4f6", flexWrap: "wrap", gap: 10 }}>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              <select
+                value={month}
+                onChange={(e) => setMonth(Number(e.target.value))}
+                aria-label="Select Month"
+                style={{
+                  fontFamily: "'DM Sans', sans-serif",
+                  fontSize: 16,
+                  fontWeight: 700,
+                  color: "#111827",
+                  background: "#fff",
+                  border: "1px solid #cbd5e1",
+                  borderRadius: 10,
+                  padding: "6px 30px 6px 12px",
+                  cursor: "pointer",
+                  outline: "none",
+                  appearance: "none",
+                  WebkitAppearance: "none",
+                  MozAppearance: "none",
+                  backgroundImage: `url("data:image/svg+xml;utf8,<svg fill='%23475569' height='16' viewBox='0 0 24 24' width='16' xmlns='http://www.w3.org/2000/svg'><path d='M7 10l5 5 5-5z'/></svg>")`,
+                  backgroundRepeat: "no-repeat",
+                  backgroundPosition: "right 8px center",
+                  boxShadow: "0 1px 2px rgba(0,0,0,0.04)",
+                  height: 38,
+                }}
+              >
+                {MONTHS.map((m, idx) => (
+                  <option key={idx} value={idx}>{m}</option>
+                ))}
+              </select>
+
+              <select
+                value={year}
+                onChange={(e) => setYear(Number(e.target.value))}
+                aria-label="Select Year"
+                style={{
+                  fontFamily: "'DM Sans', sans-serif",
+                  fontSize: 16,
+                  fontWeight: 700,
+                  color: "#111827",
+                  background: "#fff",
+                  border: "1px solid #cbd5e1",
+                  borderRadius: 10,
+                  padding: "6px 28px 6px 12px",
+                  cursor: "pointer",
+                  outline: "none",
+                  appearance: "none",
+                  WebkitAppearance: "none",
+                  MozAppearance: "none",
+                  backgroundImage: `url("data:image/svg+xml;utf8,<svg fill='%23475569' height='16' viewBox='0 0 24 24' width='16' xmlns='http://www.w3.org/2000/svg'><path d='M7 10l5 5 5-5z'/></svg>")`,
+                  backgroundRepeat: "no-repeat",
+                  backgroundPosition: "right 6px center",
+                  boxShadow: "0 1px 2px rgba(0,0,0,0.04)",
+                  height: 38,
+                }}
+              >
+                {yearOptions.map((y) => (
+                  <option key={y} value={y}>{y}</option>
+                ))}
+              </select>
+            </div>
+
+            <div style={{ display: "inline-flex", alignItems: "center", border: "1px solid #cbd5e1", borderRadius: 10, background: "#f8fafc", overflow: "hidden", height: 38, boxShadow: "0 1px 2px rgba(0,0,0,0.04)" }}>
+              <button onClick={prev} title="Previous Month" style={{ width: 38, height: 38, border: "none", borderRight: "1px solid #cbd5e1", background: "transparent", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "#374151" }}>
+                <ChevronLeft size={16} />
+              </button>
+              <button onClick={next} title="Next Month" style={{ width: 38, height: 38, border: "none", background: "transparent", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", color: "#374151" }}>
+                <ChevronRight size={16} />
+              </button>
+            </div>
           </div>
 
           {/* Legend — matches ERP calendar style */}
