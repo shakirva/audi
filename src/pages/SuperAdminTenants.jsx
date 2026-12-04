@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { adminAPI } from "../services/api";
 import { useToast } from "../components/Toast";
+import { getAuthToken, saveAuthSession } from "../utils/authStorage";
 import { Building, Play, Pause, Database, Key, CheckCircle, Clock, Plus, X, ArrowRight, Trash2, AlertTriangle } from "lucide-react";
 
 export default function SuperAdminTenants() {
@@ -53,17 +54,17 @@ export default function SuperAdminTenants() {
     try {
       // Temporarily store superadmin token so they don't get completely locked out
       // (Though a real implementation might have a "Return to Admin" button)
-      const currentToken = localStorage.getItem("hm_token");
-      if (currentToken) localStorage.setItem("hm_superadmin_token", currentToken);
+      const currentToken = getAuthToken();
+      if (currentToken) sessionStorage.setItem("hm_superadmin_token", currentToken);
       
       const { data } = await adminAPI.impersonate(tenant.id);
       
-      localStorage.setItem("hm_token", data.token);
-      localStorage.setItem("hm_user", JSON.stringify(data.user));
-      if (data.tenant) {
-        localStorage.setItem("hm_tenant", JSON.stringify(data.tenant));
-      }
-      sessionStorage.setItem("hm_environment", "production");
+      saveAuthSession({
+        token: data.token,
+        user: data.user,
+        tenant: data.tenant || null,
+        environment: "production",
+      });
       
       addToast(`Entering ${tenant.name}...`, "success");
       setTimeout(() => {

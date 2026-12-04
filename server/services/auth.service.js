@@ -40,7 +40,7 @@ class AuthService {
     if (!isMatch) throw new UnauthorizedError("Invalid credentials");
 
     const token = jwt.sign({ id: user.id, role: user.role, tenantId: user.tenantId }, process.env.JWT_SECRET, {
-      expiresIn: process.env.JWT_EXPIRES_IN || "7d",
+      expiresIn: process.env.JWT_EXPIRES_IN || "9m",
     });
 
     const tenant = await Tenant.findByPk(user.tenantId);

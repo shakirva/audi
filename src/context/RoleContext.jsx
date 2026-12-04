@@ -1,69 +1,48 @@
-import { createContext, useContext, useState, useEffect } from "react";
+import { createContext, useContext, useState, useEffect, useCallback } from "react";
 import { authAPI } from "../services/api";
 import { PERMISSIONS } from "./rolePermissions";
+import {
+  clearAuthStorage,
+  clearLegacyLocalStorageAuth,
+  getAuthToken,
+  getStoredSubscription,
+  getStoredTenant,
+  getStoredUser,
+  getStoredVenue,
+  getTokenRemainingMs,
+  getUrlSlug,
+  isTokenExpired,
+  saveAuthSession,
+  setStoredSubscription,
+  setStoredTenant,
+  setStoredUser,
+  setStoredVenue,
+} from "../utils/authStorage";
 
 const RoleContext = createContext(null);
 
-// ─── Helpers ────────────────────────────────────────────────
-// Reserved route names that are NOT tenant slugs
-const RESERVED_ROUTES = [
-  "book", "dashboard", "bookings", "calendar", "customers", "finance",
-  "reports", "settings", "notifications", "tenants", "subscriptions",
-  "crm", "agreements", "jobs", "vendors", "masters", "roadmap", "staff",
-  "profile", "attendance", "leaves", "login", "superadmin"
-];
-
-/** Extract the tenant slug from the current browser URL. Returns null if on root or a reserved route. */
-function getUrlSlug() {
-  const parts = window.location.pathname.split("/").filter(Boolean);
-  if (parts.length > 0 && !RESERVED_ROUTES.includes(parts[0])) {
-    return parts[0];
+function hasValidInitialToken() {
+  clearLegacyLocalStorageAuth();
+  const token = getAuthToken();
+  if (!token || isTokenExpired(token)) {
+    clearAuthStorage();
+    return false;
   }
-  return null;
-}
-
-/** Clear all auth data from browser storage */
-function clearAuthStorage() {
-  localStorage.removeItem("hm_token");
-  localStorage.removeItem("hm_user");
-  localStorage.removeItem("hm_tenant");
-  localStorage.removeItem("hm_venue");
-  localStorage.removeItem("hm_logged_in");
-  localStorage.removeItem("hm_role");
-  localStorage.removeItem("hm_subscription");
-  sessionStorage.removeItem("hm_environment");
+  return true;
 }
 
 // ─── Provider ───────────────────────────────────────────────
 export function RoleProvider({ children }) {
-  const [user, setUser] = useState(() => {
-    try {
-      const stored = localStorage.getItem("hm_user");
-      return stored ? JSON.parse(stored) : null;
-    } catch { return null; }
-  });
-  const [tenant, setTenant] = useState(() => {
-    try {
-      const stored = localStorage.getItem("hm_tenant");
-      return stored ? JSON.parse(stored) : null;
-    } catch { return null; }
-  });
-  const [venueInfo, setVenueInfoState] = useState(() => {
-    try {
-      const stored = localStorage.getItem("hm_venue");
-      return stored ? JSON.parse(stored) : null;
-    } catch { return null; }
-  });
+  const [isLoggedIn, setIsLoggedIn] = useState(() => hasValidInitialToken());
+  const [user, setUser] = useState(() => (getAuthToken() ? getStoredUser() : null));
+  const [tenant, setTenant] = useState(() => (getAuthToken() ? getStoredTenant() : null));
+  const [venueInfo, setVenueInfoState] = useState(() => (getAuthToken() ? getStoredVenue() : null));
   const [activeEnvironment, setActiveEnvironmentState] = useState(() => {
     return sessionStorage.getItem("hm_environment") || "production";
   });
-  const [subscription, setSubscriptionState] = useState(() => {
-    try {
-      const stored = localStorage.getItem("hm_subscription");
-      return stored ? JSON.parse(stored) : null;
-    } catch { return null; }
-  });
-  const [isLoggedIn, setIsLoggedIn] = useState(() => !!localStorage.getItem("hm_token"));
+  const [subscription, setSubscriptionState] = useState(() =>
+    getAuthToken() ? getStoredSubscription() : null
+  );
 
   const role = user?.role || "Owner";
 
@@ -78,64 +57,125 @@ export function RoleProvider({ children }) {
     } catch { return {}; }
   });
 
+  const logout = useCallback(() => {
+    clearAuthStorage();
+    setUser(null);
+    setTenant(null);
+    setVenueInfoState(null);
+    setSubscriptionState(null);
+    setActiveEnvironmentState("production");
+    setIsLoggedIn(false);
+
+    // Try to clear PWA caches in the background (non-blocking)
+    try {
+      if ("caches" in window) {
+        caches.keys().then(names => names.forEach(name => caches.delete(name))).catch(() => {});
+      }
+    } catch (e) {
+      // Ignore — logout already happened
+    }
+  }, []);
+
   // ─── Token verification on mount ─────────────────────────
   useEffect(() => {
-    const token = localStorage.getItem("hm_token");
-    if (!token) return;
-
-    const urlSlug = getUrlSlug();
-    const cachedTenant = tenant;
-
-    // CRITICAL CHECK: If we're on a tenant URL but the cached token belongs
-    // to a DIFFERENT tenant, clear everything and force re-login.
-    if (urlSlug && cachedTenant?.slug && cachedTenant.slug !== urlSlug) {
+    const token = getAuthToken();
+    if (!token || isTokenExpired(token)) {
       clearAuthStorage();
       setUser(null);
       setTenant(null);
       setVenueInfoState(null);
+      setSubscriptionState(null);
       setIsLoggedIn(false);
       return;
     }
 
-    if (!user) {
-      authAPI.getMe()
-        .then((response) => {
-          // V1 API wraps response in .data
-          const payload = response.data?.success ? response.data.data : response.data;
-          
-          // SECOND CHECK: verify server-returned tenant matches URL
-          if (urlSlug && payload.tenant?.slug && payload.tenant.slug !== urlSlug) {
-            clearAuthStorage();
-            setUser(null);
-            setTenant(null);
-            setIsLoggedIn(false);
-            return;
-          }
+    const urlSlug = getUrlSlug();
+    const cachedTenant = getStoredTenant();
 
-          setUser(payload.user);
-          setTenant(payload.tenant);
-          localStorage.setItem("hm_user", JSON.stringify(payload.user));
-          if (payload.tenant) {
-            localStorage.setItem("hm_tenant", JSON.stringify(payload.tenant));
-            // Redirect non-SuperAdmin users to their slug URL if needed
-            if (payload.user.role !== "SuperAdmin" && payload.tenant.slug) {
-              const expectedPrefix = `/${payload.tenant.slug}`;
-              if (!window.location.pathname.startsWith(expectedPrefix)) {
-                window.location.href = `${expectedPrefix}/dashboard`;
-              }
+    // CRITICAL CHECK: If we're on a tenant URL but the cached token belongs
+    // to a DIFFERENT tenant, clear everything and force re-login.
+    if (urlSlug && cachedTenant?.slug && cachedTenant.slug !== urlSlug) {
+      logout();
+      return;
+    }
+
+    // Always verify active session with backend on mount/reload
+    authAPI.getMe()
+      .then((response) => {
+        const payload = response.data?.success ? response.data.data : response.data;
+        
+        // SECOND CHECK: verify server-returned tenant matches URL
+        if (urlSlug && payload.tenant?.slug && payload.tenant.slug !== urlSlug) {
+          logout();
+          return;
+        }
+
+        setUser(payload.user);
+        setTenant(payload.tenant);
+        setStoredUser(payload.user);
+        if (payload.tenant) {
+          setStoredTenant(payload.tenant);
+          // Redirect non-SuperAdmin users to their slug URL if needed
+          if (payload.user.role !== "SuperAdmin" && payload.tenant.slug) {
+            const expectedPrefix = `/${payload.tenant.slug}`;
+            if (!window.location.pathname.startsWith(expectedPrefix)) {
+              window.location.href = `${expectedPrefix}/dashboard`;
             }
           }
-          if (payload.subscription) {
-            setSubscriptionState(payload.subscription);
-            localStorage.setItem("hm_subscription", JSON.stringify(payload.subscription));
-          }
-        })
-        .catch(() => {
-          clearAuthStorage();
-          setIsLoggedIn(false);
-        });
-    }
-  }, []);
+        }
+        if (payload.subscription) {
+          setSubscriptionState(payload.subscription);
+          setStoredSubscription(payload.subscription);
+        }
+      })
+      .catch((err) => {
+        // Logout on auth rejection (401/403) or when session cannot be verified
+        if (!err.response || err.response.status === 401 || err.response.status === 403) {
+          logout();
+        }
+      });
+  }, [logout]);
+
+  // ─── Automatic expiry enforcement (timer + focus/visibility) ─────────
+  useEffect(() => {
+    const handleAuthExpired = () => logout();
+    window.addEventListener("hm-auth-expired", handleAuthExpired);
+    return () => window.removeEventListener("hm-auth-expired", handleAuthExpired);
+  }, [logout]);
+
+  useEffect(() => {
+    if (!isLoggedIn) return;
+
+    const checkSession = () => {
+      const token = getAuthToken();
+      if (!token || isTokenExpired(token)) {
+        logout();
+        return true;
+      }
+      return false;
+    };
+
+    if (checkSession()) return;
+
+    const remainingMs = getTokenRemainingMs(getAuthToken());
+    const expiryTimer = setTimeout(() => {
+      logout();
+    }, remainingMs + 250);
+
+    const handleResume = () => {
+      if (document.visibilityState === "hidden") return;
+      checkSession();
+    };
+
+    window.addEventListener("focus", handleResume);
+    document.addEventListener("visibilitychange", handleResume);
+
+    return () => {
+      clearTimeout(expiryTimer);
+      window.removeEventListener("focus", handleResume);
+      document.removeEventListener("visibilitychange", handleResume);
+    };
+  }, [isLoggedIn, logout]);
 
   // ─── Login ────────────────────────────────────────────────
   const login = async (email, password, tenantSlug) => {
@@ -143,12 +183,15 @@ export function RoleProvider({ children }) {
       const response = await authAPI.login(email, password, tenantSlug);
       // V1 API wraps response in .data
       const payload = response.data?.success ? response.data.data : response.data;
-
-      localStorage.setItem("hm_token", payload.token);
-      localStorage.setItem("hm_user", JSON.stringify(payload.user));
-      if (payload.tenant) localStorage.setItem("hm_tenant", JSON.stringify(payload.tenant));
       const defaultEnv = payload.user.role === "Tester" ? "sandbox" : "production";
-      sessionStorage.setItem("hm_environment", defaultEnv);
+
+      saveAuthSession({
+        token: payload.token,
+        user: payload.user,
+        tenant: payload.tenant || null,
+        subscription: payload.subscription || null,
+        environment: defaultEnv,
+      });
 
       // Redirect non-SuperAdmin to their tenant slug URL
       if (payload.tenant && payload.user.role !== "SuperAdmin" && payload.tenant.slug) {
@@ -164,7 +207,6 @@ export function RoleProvider({ children }) {
       setActiveEnvironmentState(defaultEnv);
       if (payload.subscription) {
         setSubscriptionState(payload.subscription);
-        localStorage.setItem("hm_subscription", JSON.stringify(payload.subscription));
       }
       setIsLoggedIn(true);
       return { ok: true, user: payload.user };
@@ -178,25 +220,7 @@ export function RoleProvider({ children }) {
   // ─── Other helpers ────────────────────────────────────────
   const setVenueInfo = (info) => {
     setVenueInfoState(info);
-    localStorage.setItem("hm_venue", JSON.stringify(info));
-  };
-
-  const logout = () => {
-    clearAuthStorage();
-    setUser(null);
-    setTenant(null);
-    setVenueInfoState(null);
-    setActiveEnvironmentState("production");
-    setIsLoggedIn(false);
-
-    // Try to clear PWA caches in the background (non-blocking)
-    try {
-      if ("caches" in window) {
-        caches.keys().then(names => names.forEach(name => caches.delete(name))).catch(() => {});
-      }
-    } catch (e) {
-      // Ignore — logout already happened
-    }
+    setStoredVenue(info);
   };
 
   const switchEnvironment = (env) => {

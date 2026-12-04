@@ -1,4 +1,10 @@
 import axios from "axios";
+import {
+  clearAuthStorage,
+  getAuthToken,
+  getLoginRedirectPath,
+  isTokenExpired,
+} from "../utils/authStorage";
 
 const API_BASE = import.meta.env.PROD ? "/api" : (import.meta.env.VITE_API_URL || "http://localhost:5005/api");
 
@@ -10,9 +16,14 @@ const api = axios.create({
 
 // Attach JWT token and Environment header to every request
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem("hm_token");
+  const token = getAuthToken();
   if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
+    if (isTokenExpired(token) && !config.url?.includes("/auth/login")) {
+      clearAuthStorage();
+      window.dispatchEvent(new Event("hm-auth-expired"));
+    } else {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
   }
   
   const env = sessionStorage.getItem("hm_environment");
@@ -23,16 +34,19 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
-// Handle 401 responses (expired token)
+// Handle 401 responses (expired or invalid token)
 api.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response?.status === 401) {
-      localStorage.removeItem("hm_token");
-      localStorage.removeItem("hm_user");
-      // Prevent redirect loop if already on login page
-      if (window.location.pathname.indexOf("/login") === -1) {
-        window.location.href = window.location.pathname.split("/").slice(0, 2).join("/") + "/login";
+      const reqUrl = error.config?.url || "";
+      if (!reqUrl.includes("/auth/login")) {
+        clearAuthStorage();
+        window.dispatchEvent(new Event("hm-auth-expired"));
+        // Prevent redirect loop if already on login page
+        if (window.location.pathname.indexOf("/login") === -1) {
+          window.location.href = getLoginRedirectPath();
+        }
       }
     }
     if (error.response?.status === 403 && (error.response?.data?.code === "PLAN_UPGRADE_REQUIRED" || error.response?.data?.code === "LIMIT_EXCEEDED")) {

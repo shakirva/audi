@@ -3,6 +3,7 @@ import { User, Mail, Phone, Lock, Save, ShieldCheck } from "lucide-react";
 import { useRole } from "../context/RoleContext";
 import { usersAPI } from "../services/api";
 import { useToast } from "../components/Toast";
+import { setStoredUser } from "../utils/authStorage";
 
 const iStyle = {
   width: "100%", padding: "10px 14px", borderRadius: 10,
@@ -62,9 +63,10 @@ export default function Profile() {
       const res = await usersAPI.update(user.id, dataToUpdate);
       addToast("Profile updated successfully! ✅", "success");
       
-      // Update local storage / context user by re-fetching or manually updating
-      const updatedUser = { ...user, ...dataToUpdate };
-      localStorage.setItem("hm_user", JSON.stringify(updatedUser));
+      // Update session storage / context user without persisting password
+      const { password: _omitPassword, ...safeFields } = dataToUpdate;
+      const updatedUser = { ...user, ...safeFields };
+      setStoredUser(updatedUser);
       
       // Update global context state (no page reload needed)
       setUser(updatedUser);

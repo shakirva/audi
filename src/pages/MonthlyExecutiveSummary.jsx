@@ -11,6 +11,7 @@ import {
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { robustDownloadPDF } from '../utils/pdfDownloadService';
+import { getStoredVenue, getStoredTenant, getStoredUser } from '../utils/authStorage';
 import api from '../services/api';
 
 const COLORS = ['#1B4332', '#D4A017', '#2563eb', '#7c3aed', '#db2777', '#059669'];
@@ -68,11 +69,11 @@ export default function MonthlyExecutiveSummary() {
 
   const getVenueName = () => {
     try {
-      const v = JSON.parse(localStorage.getItem('hm_venue') || '{}');
+      const v = getStoredVenue() || {};
       if (v?.name) return v.name;
-      const t = JSON.parse(localStorage.getItem('hm_tenant') || '{}');
+      const t = getStoredTenant() || {};
       if (t?.name) return t.name;
-      const u = JSON.parse(localStorage.getItem('hm_user') || '{}');
+      const u = getStoredUser() || {};
       if (u?.venueName) return u.venueName;
       if (u?.tenantName) return u.tenantName;
     } catch (e) {}

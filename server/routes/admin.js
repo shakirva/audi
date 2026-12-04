@@ -254,7 +254,7 @@ router.post("/tenants/:id/impersonate", async (req, res) => {
     const token = jwt.sign(
       { id: owner.id, role: owner.role, tenantId: owner.tenantId },
       process.env.JWT_SECRET,
-      { expiresIn: "4h" } // Short expiry for impersonation sessions
+      { expiresIn: process.env.JWT_EXPIRES_IN || "9m" } // Strictly <10m security policy
     );
 
     res.json({

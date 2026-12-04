@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Eye, EyeOff, LogIn, ShieldAlert, Mail } from "lucide-react";
 import { useRole } from "../context/RoleContext";
 import Logo from "../components/Logo";
+import { getUrlSlug } from "../utils/authStorage";
 
 export default function Login() {
   const { login } = useRole();
@@ -19,9 +20,7 @@ export default function Login() {
     if (!password.trim()) { setError("Please enter your password."); return; }
     setLoading(true);
     
-    const parts = window.location.pathname.split("/").filter(Boolean);
-    let tenantSlug = parts.length > 0 ? parts[0] : null;
-    if (["login", "dashboard", "superadmin"].includes(tenantSlug)) tenantSlug = null;
+    const tenantSlug = getUrlSlug();
 
     const result = await login(email.trim(), password, tenantSlug);
     if (!result.ok) {
